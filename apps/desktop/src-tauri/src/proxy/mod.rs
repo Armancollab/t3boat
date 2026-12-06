@@ -174,7 +174,17 @@ async fn auth_session(State(m): M, headers: HeaderMap) -> Response {
 /// never reaches the machine.
 async fn ticket(State(m): M, Path(opens): Path<TicketUse>, headers: HeaderMap) -> Response {
     if !client_authorized(&m, &headers) {
-        return unauthorized();
+        // A fresh request after pairing carries the new credential. Never issue a ticket for
+        // the one that failed. Restrict transient retries to the start of an actual pairing.
+        if m.auth.pairing_just_started() {
+            return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")],
+                Json(json!({"message":"Finish pairing in T3 Code, then retry the localhost connection."}))).into_response();
+        }
+        let reason = if auth::bearer(&headers).is_some() { "invalid_credential" } else { "missing_credential" };
+        return (StatusCode::UNAUTHORIZED, Json(json!({
+            "_tag":"EnvironmentAuthInvalidError", "code":"auth_invalid", "reason":reason,
+            "traceId":auth::random_token(), "message":"Use Add to T3 Code to pair this localhost address again."
+        }))).into_response();
     }
     let (ticket, ttl) = m.auth.issue_ticket(opens);
     Json(json!({"ticket": ticket, "expiresAt": iso_in(ttl.as_secs() as i64)})).into_response()

@@ -40,6 +40,12 @@ impl Auth {
         code
     }
 
+    /// The desktop can probe a saved localhost route while the new pairing dialog opens.
+    pub fn pairing_just_started(&self) -> bool {
+        self.pairing.lock().unwrap().as_ref().is_some_and(|(_, expiry)|
+            expiry.saturating_duration_since(Instant::now()) > PAIRING_TTL - Duration::from_secs(8))
+    }
+
     /// One-time: a code works once.
     pub fn redeem_pairing_code(&self, code: &str) -> bool {
         let mut slot = self.pairing.lock().unwrap();
