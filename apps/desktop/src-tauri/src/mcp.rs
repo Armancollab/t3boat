@@ -3,6 +3,7 @@
 //! (they could run the Boat CLI anyway); Host and Origin checks keep web pages out.
 
 use crate::app::App;
+use crate::providers::{Profile, Credentials};
 use crate::machine::login::Cancelled;
 use crate::machine::signin::Agent;
 use anyhow::{anyhow, bail, Context, Result};
@@ -32,6 +33,7 @@ const WAIT: Duration = Duration::from_secs(40);
 
 const INSTRUCTIONS: &str = "t3boat runs remote T3 Code machines (Boat sandboxes) for the user. \
 Machines sleep on their own when no agent works and wake when used; the user pays per minute awake. \
+For custom endpoints use list_providers, add_provider, apply_provider, test_provider and remove_provider. Use the tray for private credential entry. \
 Address a machine by its name or id from list_machines. \
 add_project puts one of the user's projects on a machine, as T3 Code's own \"Add to another machine\" \
 does. Each machine is also a linked environment of the user's T3 Code (t3_environment_links lists it): \
@@ -58,6 +60,11 @@ trait Tools: Send + Sync + 'static {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case")]
 enum Call {
+    ListProviders {},
+    AddProvider { profile: Profile, credentials: Credentials },
+    RemoveProvider { id: String },
+    ApplyProvider { id: String, machine: Option<String>, #[serde(default)] all: bool },
+    TestProvider { id: String, machine: String, model: Option<String> },
     ListMachines {},
     CreateMachine {
         name: String,
@@ -125,7 +132,7 @@ async fn dispatch<T: Tools>(tools: Arc<T>, request: Value) -> Option<Value> {
                 Ok(text) => content(text, false),
                 Err(e) => content(format!("{e:#}"), true),
             }),
-            Err(e) => Err((-32602, format!("invalid tool call: {e}"))),
+            Err(_) => Err((-32602, "Invalid tool arguments. See tools/list for the input schema.".into())),
         },
         method => Err((-32601, format!("unknown method {method}"))),
     };
@@ -177,6 +184,19 @@ fn tool_list() -> Value {
         })
     };
     json!([
+        tool("list_providers", "Profile IDs, public settings and assignments.", json!({}), &[]),
+        tool("add_provider", "Save a named endpoint. The OS keychain holds credentials. Prefer the tray to keep keys out of conversation history.",
+             json!({"profile":{"type":"object","required":["name","type","baseUrl"],"properties":{
+               "name":{"type":"string"},"type":{"enum":["anthropic-compatible","openai-compatible"]},"baseUrl":{"type":"string","format":"uri"},
+               "models":{"type":"array","items":{"type":"object","required":["slug"],"properties":{"slug":{"type":"string"},"name":{"type":"string"}}}}}},
+               "credentials":{"type":"object","required":["apiKey"],"properties":{"apiKey":{"type":"string","writeOnly":true},
+               "headers":{"type":"object","additionalProperties":{"type":"string"},"writeOnly":true}}}}), &["profile","credentials"]),
+        tool("remove_provider","Remove a profile. Machines restore native routing on their next watchdog check.",
+             json!({"id":{"type":"string"}}), &["id"]),
+        tool("apply_provider","Apply by ID to one machine or set all=true for every existing and future machine. Wakes targeted machines.",
+             json!({"id":{"type":"string"},"machine":machine,"all":{"type":"boolean"}}), &["id"]),
+        tool("test_provider","Request a one-token completion from the machine. Uses the first configured model unless model is supplied.",
+             json!({"id":{"type":"string"},"machine":machine,"model":{"type":"string"}}), &["id","machine"]),
         tool(
             "list_machines",
             "Lists the user's t3boat machines with id, size, state (working | idle | asleep | waking | \
@@ -362,6 +382,18 @@ impl Tools for App {
 
 async fn run(app: &Arc<App>, call: Call) -> Result<String> {
     Ok(match call {
+        Call::ListProviders {} => serde_json::to_string(&app.shared.providers.list())?,
+        Call::AddProvider { profile, credentials } => {
+            app.shared.providers.add(profile,credentials)?;
+            "Saved profile. list_providers shows its ID.".into()
+        }
+        Call::RemoveProvider { id } => { app.shared.providers.remove(&id)?; "Removed profile.".into() }
+        Call::ApplyProvider { id, machine, all } => {
+            if all == machine.is_some() { bail!("Specify one machine or all=true"); }
+            app.apply_provider(&id,machine.as_deref()).await?;
+            "Applied profile.".into()
+        }
+        Call::TestProvider {id,machine,model} => app.machine(&machine)?.test_profile(&id,model.as_deref()).await?,
         Call::ListMachines {} => json!({ "machines": app.views(), "costs": app.costs() }).to_string(),
         Call::CreateMachine { name, size, projects } => {
             let m = app.create_machine(&name, size.as_deref().unwrap_or("default"), projects).await?;
@@ -567,7 +599,7 @@ mod tests {
     async fn lists_tools_and_rejects_unknown_methods() {
         let tools = rpc("tools/list", json!({})).await["result"]["tools"].clone();
         let names: Vec<&str> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 20);
         assert!(names.contains(&"sign_in_agent") && names.contains(&"delete_machine"));
         assert_eq!(rpc("ping", json!({})).await["result"], json!({}));
         assert_eq!(rpc("resources/list", json!({})).await["error"]["code"], -32601);
@@ -589,6 +621,24 @@ mod tests {
         ] {
             assert_eq!(rpc("tools/call", bad).await["error"]["code"], -32602);
         }
+    }
+
+    #[tokio::test]
+    async fn provider_tools_describe_secrets_but_never_echo_them() {
+        let tools = tool_list();
+        let names: Vec<_> = tools.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        for name in ["list_providers", "add_provider", "remove_provider", "apply_provider", "test_provider"] {
+            assert!(names.contains(&name));
+        }
+        let mut params = json!({"name":"add_provider","arguments":{"profile":{"name":"proxy","type":"openai-compatible","baseUrl":"https://example.org/v1"},
+            "credentials":{"apiKey":"key-canary","headers":{"X-Org":"header-canary"}}}});
+        let r = rpc("tools/call", params.clone()).await;
+        assert_eq!(r["result"]["isError"], false);
+        assert!(!r.to_string().contains("canary"));
+        params["arguments"]["credentials"]["headers"] = json!("header-canary");
+        let r = rpc("tools/call", params).await;
+        assert_eq!(r["error"]["code"], -32602);
+        assert!(!r.to_string().contains("canary"));
     }
 
     async fn serve_echo() -> String {

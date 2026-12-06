@@ -3,6 +3,7 @@ pub mod boat;
 pub mod machine;
 pub mod mcp;
 pub mod process;
+pub mod providers;
 pub mod projects;
 pub mod proxy;
 pub mod store;

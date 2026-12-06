@@ -115,6 +115,7 @@ SECRET="$secret" TOKEN="$watchdog_token" SLEEP="$sleep_after" SNAPSHOT="$snapsho
     secret: e.SECRET, t3Token: e.TOKEN, sleepAfterSecs: Number(e.SLEEP), snapshot: e.SNAPSHOT, sandbox: e.SANDBOX
   }, null, 2), { mode: 0o600 });
 ' "$config"
+install -m 600 "$here/providers.mjs" "$boat_dir/providers.mjs"
 install -m 600 "$here/watchdog.mjs" "$boat_dir/watchdog.mjs"
 cat >"$units/t3boat-watchdog.service" <<'UNIT'
 [Unit]

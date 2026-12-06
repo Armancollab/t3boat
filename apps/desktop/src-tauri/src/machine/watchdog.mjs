@@ -13,6 +13,7 @@
 // first, awake, then stops on a later tick. Only one save of its own runs at a time, and none
 // stops the machine while it runs: one called off by use runs on, and could finish after the app's.
 
+import { providerFiles, testConnection } from "./providers.mjs";
 import { createServer } from "node:http";
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
@@ -45,6 +46,7 @@ const STOP_SETTLE_MS = 90_000;
 // fuller disk. One that hangs must not keep the machine up.
 const SNAPSHOT_TIMEOUT_MS = 10 * 60_000;
 
+const profiles = providerFiles(HOME, "/run/user/" + process.getuid());
 const config = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
@@ -600,6 +602,7 @@ function finishDrain() {
 function status() {
   return {
     phase,
+    providerRoutes: profiles.status(),
     busy: isBusy(),
     cpuBusy: !agentsBusy() && cpuBusy(),
     agentsUnknown: unknownBusy(),
@@ -642,6 +645,18 @@ const server = createServer(async (req, res) => {
   };
   if (req.headers.authorization !== `Bearer ${config.secret}`) return reply(401, { error: "unauthorized" });
   try {
+    if (req.method === "POST" && ["/providers", "/providers/test"].includes(req.url)) {
+      try {
+        const data = JSON.parse(await readBody(req));
+        if (phase === "stopping") return reply(409, { error: "stopping" });
+        touch("provider configuration");
+        if (req.url === "/providers/test") return reply(200, await testConnection(data));
+        profiles.apply(data);
+        return reply(200, status());
+      } catch {
+        return reply(400, { error: "Check runtime tmpfs, instance binary path and endpoint settings" });
+      }
+    }
     if (req.method === "GET" && req.url === "/status") return reply(200, status());
     if (req.method === "GET" && req.url === "/status?fresh") {
       // The delete guard: agents as of now, not as of the last tick.

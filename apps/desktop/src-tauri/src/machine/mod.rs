@@ -7,6 +7,7 @@ mod disk;
 mod link;
 pub mod login;
 pub mod projects;
+mod providers;
 pub mod provision;
 pub mod signin;
 mod work;
@@ -103,6 +104,8 @@ pub enum WatchdogPhase {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchdogStatus {
+    #[serde(default)]
+    pub provider_routes: std::collections::BTreeMap<String,String>,
     pub phase: WatchdogPhase,
     pub busy: bool,
     /// Agent runs in flight.
@@ -151,6 +154,7 @@ pub enum Event {
 
 /// What every machine shares: the user's CLIs, settings and the app's event channel.
 pub struct Shared {
+    pub providers: crate::providers::Providers,
     pub boat: Boat,
     pub t3: T3Desktop,
     pub settings: RwLock<Settings>,
@@ -181,6 +185,7 @@ pub struct MachineRuntime {
     dir: PathBuf,
     pub cache: Mutex<Cache>,
     pub auth: Auth,
+    provider_sync: tokio::sync::Mutex<()>,
     power: watch::Sender<Power>,
     stopped_at: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
     /// When Boat stops a trial machine on its own (`Sandbox::trial_deadline`).
@@ -222,6 +227,7 @@ impl MachineRuntime {
             dir,
             cache: Mutex::new(cache),
             auth: Auth::default(),
+            provider_sync: Default::default(),
             power: watch::channel(Power::Unknown).0,
             stopped_at: Mutex::new(None),
             lifetime_ends: Mutex::new(None),
@@ -550,6 +556,7 @@ impl MachineRuntime {
             // Provisioning may have restarted T3 on the new version before it failed.
             self.fetch_descriptor().await;
         }
+        self.prepare_profiles().await?;
         // With the activity that keeps it up meanwhile.
         tokio::join!(self.on_ready(), self.send_activity(resumed));
         // Unless the watchdog, already stopping it, refused the activity: requests wait for the
@@ -615,7 +622,7 @@ impl MachineRuntime {
             return;
         }
         // Still failed while messages wait, or if Boat stopped it meanwhile.
-        if self.on_ready().await && self.power() == Power::Running {
+        if self.prepare_profiles().await.is_ok() && self.on_ready().await && self.power() == Power::Running {
             *self.wake_failure.lock().unwrap() = None;
             self.shared.changed();
         }
@@ -1198,7 +1205,13 @@ impl MachineRuntime {
                             && !s.saving
                             && !s.agents_unknown
                             && self.record().provision_revision != provision::revision();
-                        self.on_watchdog_status(s).await;
+                        let reconcile = active && !upgrade;
+                        self.on_watchdog_status(s.clone()).await;
+                        if reconcile {
+                            if let Err(e) = self.sync_profiles(Some(&s)).await {
+                                tracing::warn!("reconciling provider assignments: {e}");
+                            }
+                        }
                         if sleep_broken && last_overdue_stop.is_none_or(|t| t.elapsed() >= OVERDUE_STOP_RETRY) {
                             last_overdue_stop = Some(Instant::now());
                             match self.stop_overdue().await {
@@ -1360,6 +1373,7 @@ esac
         std::fs::write(dir.join("state"), "stopped").unwrap();
         let (url, requests) = serve_machine(busy).await;
         let shared = Arc::new(Shared {
+            providers: crate::providers::Providers::load(&dir).unwrap(),
             boat: Boat::at(dir.join("boat")),
             t3: T3Desktop::at(dir.join("t3")),
             settings: RwLock::new(Settings::default()),

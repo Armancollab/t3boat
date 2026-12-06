@@ -217,6 +217,7 @@ impl App {
             .filter(|d| !state.machines.iter().any(|m| d.sandbox.as_ref() == Some(&m.sandbox_id)))
             .collect();
         let shared = Arc::new(Shared {
+            providers: crate::providers::Providers::load(&data_dir)?,
             boat,
             t3: t3.with_token_file(data_dir.join("t3-token")),
             settings: RwLock::new(state.settings.clone()),
@@ -574,6 +575,7 @@ impl App {
             )
             .await?;
             let machine = self.runtime(record);
+            machine.prepare_profiles().await.context("configuring global providers")?;
             // Before pairing: T3 Code's onboarding needs the descriptor and session right away.
             // On failure the machine's loop primes it again.
             if let Err(e) = machine.prime().await {
@@ -698,6 +700,20 @@ impl App {
             );
             let _ = self.shared.t3.activate();
         }
+        Ok(())
+    }
+
+    pub async fn apply_provider(&self, id: &str, machine: Option<&str>) -> Result<()> {
+        let target = machine.map(|m| self.machine(m)).transpose()?;
+        self.shared.providers.assign(id, target.as_ref().map(|m| m.id()).as_deref())?;
+        let machines = target.map_or_else(|| self.machines(), |m| vec![m]);
+        let mut errors = Vec::new();
+        for m in machines {
+            if let Err(e) = m.apply_profiles().await {
+                errors.push(format!("{}: {e}", m.record().name));
+            }
+        }
+        if !errors.is_empty() { bail!("Assignment saved. Pending on {}", errors.join(", ")); }
         Ok(())
     }
 
@@ -896,8 +912,15 @@ impl App {
 
 fn view(m: &MachineRuntime) -> MachineView {
     let r = m.record();
-    let agents = m.cache.lock().unwrap().agents();
+    let mut agents = m.cache.lock().unwrap().agents();
     let watchdog = m.watchdog_status();
+    if let Some(w) = &watchdog {
+        for a in &mut agents {
+            if w.provider_routes.get(&a.instance_id).is_some_and(|id| !id.is_empty()) && a.status == "unknown" {
+                a.status = "authenticated".into();
+            }
+        }
+    }
     let mut countdown = None;
     let mut count_down = |template, secs, from| {
         let c = Countdown::new(template, secs, from);
