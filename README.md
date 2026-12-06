@@ -55,6 +55,8 @@ Please build and install t3boat (https://github.com/paukraft/t3boat) on my compu
 2. Accept the new backend in T3 Code.
 3. Work in T3 Code as usual. Push or open a PR from the machine.
 
+The local MCP server uses Streamable HTTP at `http://127.0.0.1:47730/mcp` (port 47730). It runs while the tray app is ready. Settings shows each client’s registration status.
+
 To let Claude Code or Codex on your computer manage machines, click "Add" next to them in t3boat's settings.
 
 ## Development

@@ -66,7 +66,9 @@ export function SettingsView({ state, onSave, onAddMcp, onQuit, onBack }: Props)
         </label>
         <ProviderSettings machines={state.machines} />
         <div className="setting">
-          <span className="caption">mcp</span>
+          <span className="caption">MCP registration</span>
+          <code className="selectable">http://127.0.0.1:47730/mcp</code>
+          <span className="hint">Streamable HTTP</span>
           <span className="setting-name">
             Let <AgentNames names={CLIENTS.map((c) => c.name)} /> control t3boat
           </span>
