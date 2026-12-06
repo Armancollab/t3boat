@@ -9,6 +9,7 @@ use base64::Engine;
 use serde::Deserialize;
 
 const PROVISION_SH: &str = include_str!("provision.sh");
+const PROVIDERS_MJS: &str = include_str!("providers.mjs");
 const WATCHDOG_MJS: &str = include_str!("watchdog.mjs");
 const T3_PORT: u16 = 3773;
 const WATCHDOG_PORT: u16 = 3774;
@@ -16,7 +17,8 @@ const WATCHDOG_PORT: u16 = 3774;
 /// Identifies the provisioning scripts; a machine provisioned with others gets them on wake, or
 /// in place while it runs.
 pub fn revision() -> String {
-    let hash = fnv1a(PROVISION_SH.bytes().chain(WATCHDOG_MJS.bytes()).chain(SLEEP_AFTER_SECS.to_string().bytes()));
+    // Without CRs, so a CRLF checkout (Windows autocrlf) hashes the same as an LF one.
+    let hash = fnv1a(PROVISION_SH.bytes().chain(WATCHDOG_MJS.bytes()).chain(PROVIDERS_MJS.bytes()).filter(|b| *b != b'\r').chain(SLEEP_AFTER_SECS.to_string().bytes()));
     format!("{hash:016x}")
 }
 
@@ -80,13 +82,15 @@ pub async fn run(
     snapshot: &str,
     mint_upstream_token: bool,
 ) -> Result<Provisioned> {
-    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    // The scripts run on Linux: a CRLF checkout would make bash fail on `set -euo pipefail\r`.
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s.replace('\r', ""));
     let script = format!(
         "set -e; d=$(mktemp -d); trap 'rm -rf \"$d\" \"$0\"' EXIT\n\
-         echo {p} | base64 -d > \"$d/provision.sh\"; echo {w} | base64 -d > \"$d/watchdog.mjs\"\n\
+         echo {p} | base64 -d > \"$d/provision.sh\"; echo {providers} | base64 -d > \"$d/providers.mjs\"; echo {w} | base64 -d > \"$d/watchdog.mjs\"\n\
          T3BOAT_SECRET={s} bash \"$d/provision.sh\" {v} {sleep} {snapshot} {mint} {name} {sandbox}\n",
         p = b64(PROVISION_SH),
         w = b64(WATCHDOG_MJS),
+        providers = b64(PROVIDERS_MJS),
         v = shell_word(t3_version.unwrap_or("-"))?,
         s = shell_word(watchdog_secret)?,
         sleep = SLEEP_AFTER_SECS,
@@ -179,7 +183,9 @@ pub async fn create(
         environment_id: provisioned.environment_id,
         client_tokens: Vec::new(),
         link_tokens: Vec::new(),
-        created_at: chrono::Utc::now().timestamp(),
+        idle_minutes: crate::store::default_idle_minutes(),
+            provider_routes: None,
+            created_at: chrono::Utc::now().timestamp(),
         next_due_at: None,
         connect: false,
         saved_stop: None,

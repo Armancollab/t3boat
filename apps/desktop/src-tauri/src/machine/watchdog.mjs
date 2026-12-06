@@ -13,6 +13,7 @@
 // first, awake, then stops on a later tick. Only one save of its own runs at a time, and none
 // stops the machine while it runs: one called off by use runs on, and could finish after the app's.
 
+import { providerFiles, testConnection } from "./providers.mjs";
 import { createServer } from "node:http";
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
@@ -45,7 +46,13 @@ const STOP_SETTLE_MS = 90_000;
 // fuller disk. One that hangs must not keep the machine up.
 const SNAPSHOT_TIMEOUT_MS = 10 * 60_000;
 
+const profiles = providerFiles(HOME, "/run/user/" + process.getuid());
 const config = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+const idlePath = join(HOME, ".t3boat", "idle-minutes");
+try {
+  const minutes = Number(readFileSync(idlePath, "utf8"));
+  if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440) config.sleepAfterSecs = minutes * 60;
+} catch (e) { if (e.code !== "ENOENT") throw e; }
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
 /**
@@ -600,6 +607,7 @@ function finishDrain() {
 function status() {
   return {
     phase,
+    providerRoutes: profiles.status(),
     busy: isBusy(),
     cpuBusy: !agentsBusy() && cpuBusy(),
     agentsUnknown: unknownBusy(),
@@ -623,12 +631,13 @@ function status() {
   };
 }
 
-function readBody(req) {
+function readBody(req, max = 64_000) {
+  req.setEncoding("utf8");
   return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (c) => {
       body += c;
-      if (body.length > 64_000) req.destroy();
+      if (body.length > max) req.destroy();
     });
     req.on("end", () => resolve(body));
     req.on("error", reject);
@@ -642,6 +651,18 @@ const server = createServer(async (req, res) => {
   };
   if (req.headers.authorization !== `Bearer ${config.secret}`) return reply(401, { error: "unauthorized" });
   try {
+    if (req.method === "POST" && ["/providers", "/providers/test"].includes(req.url)) {
+      try {
+        const data = JSON.parse(await readBody(req, 512_000));
+        if (phase === "stopping") return reply(409, { error: "stopping" });
+        touch("provider configuration");
+        if (req.url === "/providers/test") return reply(200, await testConnection(data));
+        profiles.apply(data);
+        return reply(200, status());
+      } catch {
+        return reply(400, { error: "Check runtime tmpfs, instance binary path and endpoint settings" });
+      }
+    }
     if (req.method === "GET" && req.url === "/status") return reply(200, status());
     if (req.method === "GET" && req.url === "/status?fresh") {
       // The delete guard: agents as of now, not as of the last tick.
@@ -675,6 +696,14 @@ const server = createServer(async (req, res) => {
       setKeepAwake(0);
       if (phase === "active") drain();
       sleepRequested = true;
+      return reply(200, status());
+    }
+    if (req.method === "POST" && req.url === "/idle-timeout") {
+      const { minutes } = JSON.parse(await readBody(req));
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return reply(400, { error: "Choose 1 to 1440 minutes" });
+      writeFileSync(idlePath + ".next", String(minutes), { mode: 0o600 });
+      renameSync(idlePath + ".next", idlePath);
+      config.sleepAfterSecs = minutes * 60;
       return reply(200, status());
     }
     if (req.method === "POST" && req.url === "/keep-awake") {

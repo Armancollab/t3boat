@@ -68,6 +68,7 @@ pub enum MachineState {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineView {
+    pub idle_minutes: u32,
     pub id: String,
     pub name: String,
     pub size: String,
@@ -217,6 +218,7 @@ impl App {
             .filter(|d| !state.machines.iter().any(|m| d.sandbox.as_ref() == Some(&m.sandbox_id)))
             .collect();
         let shared = Arc::new(Shared {
+            providers: crate::providers::Providers::load(&data_dir)?,
             boat,
             t3: t3.with_token_file(data_dir.join("t3-token")),
             settings: RwLock::new(state.settings.clone()),
@@ -574,6 +576,7 @@ impl App {
             )
             .await?;
             let machine = self.runtime(record);
+            machine.prepare_profiles().await.context("configuring global providers")?;
             // Before pairing: T3 Code's onboarding needs the descriptor and session right away.
             // On failure the machine's loop primes it again.
             if let Err(e) = machine.prime().await {
@@ -647,6 +650,11 @@ impl App {
 
     /// Opens T3 Code's own "add backend" confirmation for this machine.
     pub fn pair(&self, machine: &MachineRuntime) -> Result<()> {
+        let r = machine.record();
+        if self.machines().iter().any(|m| m.id() != r.id && m.record().environment_id == r.environment_id)
+            || self.shared.t3.duplicate_environment(&r.environment_id, r.local_port) {
+            bail!("T3 Code already knows environment ID {} at another address. In Settings → Environments, check the existing entry before adding http://localhost:{} as a route for {}.", r.environment_id, r.local_port, r.name);
+        }
         let code = machine.auth.new_pairing_code();
         let pairing_url = format!("http://localhost:{}/pair#token={code}", machine.record().local_port);
         open_url(&format!("t3code://pair?pairingUrl={}", urlencoding::encode(&pairing_url)))
@@ -688,23 +696,43 @@ impl App {
         self.shared.changed();
         self.reaper.notify_one();
         let _ = std::fs::remove_dir_all(machine.dir());
-        if let Err(e) = self.shared.t3.unlink(&record.environment_id).await {
+        if !self.machines().iter().any(|m| m.record().environment_id == record.environment_id)
+            && let Err(e) = self.shared.t3.unlink(&record.environment_id).await {
             tracing::warn!("unlinking {id} from T3 Code: {e:#}");
         }
         if !record.client_tokens.is_empty() {
             self.shared.notify(
                 format!("Remove {} from T3 Code", record.name),
-                "T3 Code still lists it. Remove it there under Settings → Environments.",
+                Self::removal_hint(&record),
             );
             let _ = self.shared.t3.activate();
         }
         Ok(())
     }
 
+    pub async fn apply_provider(&self, id: &str, machine: Option<&str>) -> Result<()> {
+        let target = machine.map(|m| self.machine(m)).transpose()?;
+        self.shared.providers.assign(id, target.as_ref().map(|m| m.id()).as_deref())?;
+        let machines = target.map_or_else(|| self.machines(), |m| vec![m]);
+        let mut errors = Vec::new();
+        for m in machines {
+            if let Err(e) = m.apply_profiles().await {
+                errors.push(format!("{}: {e}", m.record().name));
+            }
+        }
+        if !errors.is_empty() { bail!("Assignment saved. Pending on {}", errors.join(", ")); }
+        Ok(())
+    }
+
+    pub fn removal_hint(r: &crate::store::Machine) -> String {
+        format!("In T3 Code → Settings → Environments, remove the http://localhost:{} route for {} (environment ID {}). If it is the only route, remove that environment.", r.local_port, r.name, r.environment_id)
+    }
+
     pub fn views(&self) -> Vec<MachineView> {
         let mut views: Vec<MachineView> = self.machines().iter().map(|m| view(m)).collect();
         for c in self.creating.lock().unwrap().iter() {
             views.push(MachineView {
+                idle_minutes: crate::store::default_idle_minutes(),
                 id: String::new(),
                 name: c.name.clone(),
                 size: String::new(),
@@ -896,8 +924,16 @@ impl App {
 
 fn view(m: &MachineRuntime) -> MachineView {
     let r = m.record();
-    let agents = m.cache.lock().unwrap().agents();
+    let mut agents = m.cache.lock().unwrap().agents();
     let watchdog = m.watchdog_status();
+    let confirmed = watchdog.as_ref().map(|w| &w.provider_routes).or(r.provider_routes.as_ref());
+    if let Some(routes) = confirmed {
+        for a in &mut agents {
+            if routes.get(&a.instance_id).is_some_and(|id| !id.is_empty()) && a.status == "unknown" {
+                a.status = "authenticated".into();
+            }
+        }
+    }
     let mut countdown = None;
     let mut count_down = |template, secs, from| {
         let c = Countdown::new(template, secs, from);
@@ -937,6 +973,7 @@ fn view(m: &MachineRuntime) -> MachineView {
     };
     let running_watchdog = watchdog.as_ref().filter(|_| m.power() == Power::Running);
     MachineView {
+        idle_minutes: r.idle_minutes,
         id: r.id.clone(),
         name: r.name.clone(),
         size: r.size.clone(),

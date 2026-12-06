@@ -29,7 +29,9 @@ Chat in T3 Code as usual. A message to a sleeping machine wakes it; running work
 
 ## Install
 
-No prebuilt download yet. Build from source with [Rust](https://rustup.rs) and [Bun](https://bun.sh). Windows also needs the [Microsoft C++ Build Tools](https://v2.tauri.app/start/prerequisites/#windows), Linux [Tauri's system packages](https://v2.tauri.app/start/prerequisites/#linux) (Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file`).
+Installers for tagged versions appear under [Releases](../../releases). A tag such as `v0.1.1` builds Windows NSIS, macOS DMG, and Linux deb and AppImage packages.
+
+To build from source, use [Rust](https://rustup.rs) and [Bun](https://bun.sh). Windows also needs the [Microsoft C++ Build Tools](https://v2.tauri.app/start/prerequisites/#windows), Linux [Tauri's system packages](https://v2.tauri.app/start/prerequisites/#linux) (Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file`).
 
 ```sh
 git clone https://github.com/paukraft/t3boat && cd t3boat
@@ -54,6 +56,8 @@ Please build and install t3boat (https://github.com/paukraft/t3boat) on my compu
 1. Click the boat in the menu bar and create a machine.
 2. Accept the new backend in T3 Code.
 3. Work in T3 Code as usual. Push or open a PR from the machine.
+
+The local MCP server uses Streamable HTTP at `http://127.0.0.1:47730/mcp` (port 47730). It runs while the tray app is ready. Settings shows each client’s registration status.
 
 To let Claude Code or Codex on your computer manage machines, click "Add" next to them in t3boat's settings.
 

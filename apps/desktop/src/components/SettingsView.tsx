@@ -3,6 +3,7 @@ import type { McpClient, Settings, UiState } from "../types";
 import { AgentName, AgentNames } from "./AgentLogos";
 import { Icon } from "./Icons";
 import { Dots } from "./common";
+import { ProviderSettings } from "./ProviderSettings";
 import { SubHeader } from "./SubHeader";
 
 const CLIENTS: { id: McpClient; name: string }[] = [
@@ -50,7 +51,7 @@ export function SettingsView({ state, onSave, onAddMcp, onQuit, onBack }: Props)
       <SubHeader title="Settings" onBack={onBack} />
       <div className="view-body settings">
         <p className="hint">
-          Machines sleep 3 minutes after their agents finish and wake by themselves when you use them in T3 Code.
+          Machines sleep after their idle timeout (3 minutes by default) and wake by themselves when you use them in T3 Code.
         </p>
         <label className="setting setting-row">
           <span className="setting-name">Start at login</span>
@@ -63,8 +64,11 @@ export function SettingsView({ state, onSave, onAddMcp, onQuit, onBack }: Props)
             onChange={(e) => change({ startAtLogin: e.target.checked })}
           />
         </label>
+        <ProviderSettings machines={state.machines} />
         <div className="setting">
-          <span className="caption">mcp</span>
+          <span className="caption">MCP registration</span>
+          <code className="selectable">http://127.0.0.1:47730/mcp</code>
+          <span className="hint">Streamable HTTP</span>
           <span className="setting-name">
             Let <AgentNames names={CLIENTS.map((c) => c.name)} /> control t3boat
           </span>

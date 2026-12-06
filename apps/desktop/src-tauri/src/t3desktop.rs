@@ -124,6 +124,32 @@ impl T3Desktop {
         Ok(())
     }
 
+    /// Whether pairing changed the desktop catalog. Read only file metadata: newer T3
+    /// encrypts the catalog, including its credentials, with Electron safeStorage.
+    pub fn catalog_stamp(&self) -> Option<(std::time::SystemTime, u64)> {
+        let dir = home().ok()?.join("userdata");
+        ["connection-catalog.json", "saved-environments.json"].into_iter().find_map(|name| {
+            let metadata = std::fs::metadata(dir.join(name)).ok()?;
+            Some((metadata.modified().ok()?, metadata.len()))
+        })
+    }
+
+    /// A native host and older desktop registries expose the ID without unlocking any credentials.
+    pub fn duplicate_environment(&self, id: &str, port: u16) -> bool {
+        let Ok(dir) = home().map(|p| p.join("userdata")) else { return false };
+        if std::fs::read_to_string(dir.join("environment-id")).is_ok_and(|s| s.trim() == id) {
+            return true;
+        }
+        // With a migrated catalog the legacy file can be stale.
+        if dir.join("connection-catalog.json").exists() { return false; }
+        let registry = std::fs::read(dir.join("saved-environments.json")).ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        registry.and_then(|r| r["records"].as_array().cloned()).is_some_and(|records|
+            records.iter().any(|r| r["environmentId"] == id && !r["httpBaseUrl"].as_str()
+                .and_then(|s| url::Url::parse(s).ok()).is_some_and(|u| u.scheme() == "http"
+                    && matches!(u.host_str(), Some("localhost" | "127.0.0.1")) && u.port() == Some(port))))
+    }
+
     /// Brings the desktop app to the front. Elsewhere a link T3 does not handle, a bare
     /// `t3code://`, reaches its running app as a second launch, which shows its window; macOS
     /// delivers links to the running app without that, so there it opens by bundle id.

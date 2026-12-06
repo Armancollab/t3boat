@@ -501,6 +501,11 @@ fn finished(result: anyhow::Result<()>) -> Res<bool> {
 
 /// "Keep awake" for `minutes`; null: until stopped; 0 ends it.
 #[tauri::command]
+fn set_idle_timeout(ui: State<'_, Ui>, id: String, minutes: u32) -> Res {
+    ui.app()?.machine(&id).map_err(err)?.set_idle_minutes(minutes).map_err(err)
+}
+
+#[tauri::command]
 async fn keep_awake(ui: State<'_, Ui>, id: String, minutes: Option<u32>) -> Res {
     ui.app()?.machine(&id).map_err(err)?.keep_awake(minutes).await.map_err(err)
 }
@@ -588,6 +593,31 @@ async fn install_boat() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tauri::command]
+fn list_providers(ui: State<'_, Ui>) -> Result<crate::providers::Catalog, String> {
+    Ok(ui.app()?.shared.providers.list())
+}
+
+#[tauri::command]
+async fn add_provider(ui: State<'_, Ui>, profile: crate::providers::Profile, credentials: crate::providers::Credentials) -> Res {
+    ui.app()?.shared.providers.add(profile, credentials).map_err(err)
+}
+
+#[tauri::command]
+async fn remove_provider(ui: State<'_, Ui>, id: String) -> Res {
+    ui.app()?.shared.providers.remove(&id).map_err(err)
+}
+
+#[tauri::command]
+async fn apply_provider(ui: State<'_, Ui>, id: String, machine: Option<String>) -> Res {
+    ui.app()?.apply_provider(&id, machine.as_deref()).await.map_err(err)
+}
+
+#[tauri::command]
+async fn test_provider(ui: State<'_, Ui>, id: String, machine: String, model: Option<String>) -> Result<String,String> {
+    ui.app()?.machine(&machine).map_err(err)?.test_profile(&id, model.as_deref()).await.map_err(err)
+}
+
 /// Lets a coding agent CLI control t3boat (registers the MCP server in its user config).
 #[tauri::command]
 async fn add_mcp(handle: AppHandle, client: mcp::Client) -> Res {
@@ -622,7 +652,7 @@ pub fn run() {
             pair_machine,
             delete_machine,
             resize_machine,
-            keep_awake,
+            keep_awake, set_idle_timeout,
             sign_in_agent,
             turn_on_connect,
             cancel_login,
@@ -631,6 +661,7 @@ pub fn run() {
             update_settings,
             setup_action,
             add_mcp,
+            list_providers, add_provider, remove_provider, apply_provider, test_provider,
             quit_app
         ])
         .setup(|app| {

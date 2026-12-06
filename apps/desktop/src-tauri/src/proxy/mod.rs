@@ -135,6 +135,19 @@ async fn oauth_token(State(m): M, Form(form): Form<HashMap<String, String>>) -> 
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
     }
     let token = auth::random_token();
+    if m.record().client_tokens.is_empty() {
+        let before = m.shared.t3.catalog_stamp();
+        let paired = Arc::downgrade(&m);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+            let Some(m) = paired.upgrade() else { return };
+            if m.power() != Power::Missing && before.is_some() && m.shared.t3.catalog_stamp() == before {
+                let r = m.record();
+                m.shared.notify(format!("Check the T3 Code entry for {}", r.name),
+                    format!("T3 Code redeemed the pairing code but its saved environment catalog did not change. In Settings → Environments, check for an existing entry with ID {} and add http://localhost:{} as a route.", r.environment_id, r.local_port));
+            }
+        });
+    }
     m.update_record(|r| r.client_tokens.push(token.clone()));
     let session = m.cache.lock().unwrap().auth_session.clone().unwrap_or_default();
     let scope = session
@@ -174,7 +187,17 @@ async fn auth_session(State(m): M, headers: HeaderMap) -> Response {
 /// never reaches the machine.
 async fn ticket(State(m): M, Path(opens): Path<TicketUse>, headers: HeaderMap) -> Response {
     if !client_authorized(&m, &headers) {
-        return unauthorized();
+        // A fresh request after pairing carries the new credential. Never issue a ticket for
+        // the one that failed. Restrict transient retries to the start of an actual pairing.
+        if m.auth.pairing_just_started() {
+            return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")],
+                Json(json!({"message":"Finish pairing in T3 Code, then retry the localhost connection."}))).into_response();
+        }
+        let reason = if auth::bearer(&headers).is_some() { "invalid_credential" } else { "missing_credential" };
+        return (StatusCode::UNAUTHORIZED, Json(json!({
+            "_tag":"EnvironmentAuthInvalidError", "code":"auth_invalid", "reason":reason,
+            "traceId":auth::random_token(), "message":"Use Add to T3 Code to pair this localhost address again."
+        }))).into_response();
     }
     let (ticket, ttl) = m.auth.issue_ticket(opens);
     Json(json!({"ticket": ticket, "expiresAt": iso_in(ttl.as_secs() as i64)})).into_response()

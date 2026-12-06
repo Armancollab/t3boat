@@ -34,6 +34,11 @@ pub struct Machine {
     /// Bearer tokens the machine's server issued to T3 servers that linked to it through the
     /// proxy. The proxy only recognizes them: a call bearing one may wake the machine.
     pub link_tokens: Vec<LinkToken>,
+    #[serde(default = "default_idle_minutes")]
+    pub idle_minutes: u32,
+    /// Last routes the watchdog acknowledged. None on machines never managed by profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_routes: Option<std::collections::BTreeMap<String, String>>,
     pub created_at: i64,
     /// When T3 on the machine next starts work on its own (an automation, a held webhook run, an
     /// agent resuming after a usage limit), as its watchdog last said: ms since epoch.
@@ -66,6 +71,8 @@ impl Default for Settings {
         Self { start_at_login: true }
     }
 }
+
+pub fn default_idle_minutes() -> u32 { 3 }
 
 /// One sandbox's spend as last looked up. Kept after the sandbox is gone (its machine deleted, or
 /// a restore replaced it) so the totals still count it until its month is over.

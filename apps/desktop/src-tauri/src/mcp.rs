@@ -3,6 +3,7 @@
 //! (they could run the Boat CLI anyway); Host and Origin checks keep web pages out.
 
 use crate::app::App;
+use crate::providers::{Profile, Credentials};
 use crate::machine::login::Cancelled;
 use crate::machine::signin::Agent;
 use anyhow::{anyhow, bail, Context, Result};
@@ -32,6 +33,7 @@ const WAIT: Duration = Duration::from_secs(40);
 
 const INSTRUCTIONS: &str = "t3boat runs remote T3 Code machines (Boat sandboxes) for the user. \
 Machines sleep on their own when no agent works and wake when used; the user pays per minute awake. \
+For custom endpoints use list_providers, add_provider, apply_provider, test_provider and remove_provider. Use the tray for private credential entry. \
 Address a machine by its name or id from list_machines. \
 add_project puts one of the user's projects on a machine, as T3 Code's own \"Add to another machine\" \
 does. Each machine is also a linked environment of the user's T3 Code (t3_environment_links lists it): \
@@ -58,6 +60,11 @@ trait Tools: Send + Sync + 'static {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case")]
 enum Call {
+    ListProviders {},
+    AddProvider { profile: Profile, credentials: Credentials },
+    RemoveProvider { id: String },
+    ApplyProvider { id: String, machine: Option<String>, #[serde(default)] all: bool },
+    TestProvider { id: String, machine: String, model: Option<String> },
     ListMachines {},
     CreateMachine {
         name: String,
@@ -74,6 +81,7 @@ enum Call {
     SignInAgent { machine: String, agent: String },
     TurnOnConnect { machine: String },
     MachineDetails { machine: String },
+    SetIdleTimeout { machine: String, minutes: u32 },
     SetAutoSleep { machine: String, on: bool },
     OpenInT3 { machine: String },
     AddToT3 { machine: String },
@@ -125,7 +133,7 @@ async fn dispatch<T: Tools>(tools: Arc<T>, request: Value) -> Option<Value> {
                 Ok(text) => content(text, false),
                 Err(e) => content(format!("{e:#}"), true),
             }),
-            Err(e) => Err((-32602, format!("invalid tool call: {e}"))),
+            Err(_) => Err((-32602, "Invalid tool arguments. See tools/list for the input schema.".into())),
         },
         method => Err((-32601, format!("unknown method {method}"))),
     };
@@ -177,6 +185,19 @@ fn tool_list() -> Value {
         })
     };
     json!([
+        tool("list_providers", "Profile IDs, public settings and assignments.", json!({}), &[]),
+        tool("add_provider", "Save a named endpoint. The OS keychain holds credentials. Prefer the tray to keep keys out of conversation history.",
+             json!({"profile":{"type":"object","required":["name","type","baseUrl"],"properties":{
+               "name":{"type":"string"},"type":{"enum":["anthropic-compatible","openai-compatible"]},"baseUrl":{"type":"string","format":"uri"},
+               "models":{"type":"array","items":{"type":"object","required":["slug"],"properties":{"slug":{"type":"string"},"name":{"type":"string"}}}}}},
+               "credentials":{"type":"object","required":["apiKey"],"properties":{"apiKey":{"type":"string","writeOnly":true},
+               "headers":{"type":"object","additionalProperties":{"type":"string"},"writeOnly":true}}}}), &["profile","credentials"]),
+        tool("remove_provider","Remove a profile. Machines restore native routing on their next watchdog check.",
+             json!({"id":{"type":"string"}}), &["id"]),
+        tool("apply_provider","Apply by ID to one machine or set all=true for every existing and future machine. Wakes targeted machines.",
+             json!({"id":{"type":"string"},"machine":machine,"all":{"type":"boolean"}}), &["id"]),
+        tool("test_provider","Request a one-token completion from the machine. Uses the first configured model unless model is supplied.",
+             json!({"id":{"type":"string"},"machine":machine,"model":{"type":"string"}}), &["id","machine"]),
         tool(
             "list_machines",
             "Lists the user's t3boat machines with id, size, state (working | idle | asleep | waking | \
@@ -229,7 +250,7 @@ fn tool_list() -> Value {
         ),
         tool(
             "sleep_machine",
-            "Puts a machine to sleep now instead of after 3 idle minutes. Refused while an agent works on it.",
+            "Puts a machine to sleep now before its idle timeout. Refused while an agent works on it.",
             json!({ "machine": machine }),
             &["machine"],
         ),
@@ -283,6 +304,8 @@ fn tool_list() -> Value {
             json!({ "machine": machine }),
             &["machine"],
         ),
+        tool("set_idle_timeout","Set the idle sleep delay on this machine. Applies when awake.",
+            json!({"machine":machine,"minutes":{"type":"integer","minimum":1,"maximum":1440}}), &["machine","minutes"]),
         tool(
             "set_auto_sleep",
             "Auto sleep on (default: the machine sleeps 3 minutes after its agents finish) or off (it \
@@ -341,6 +364,11 @@ impl Call {
 
 impl Tools for App {
     async fn call(self: Arc<Self>, call: Call) -> Result<String> {
+        // The measured result belongs to this request. A sleeping machine can take longer
+        // than WAIT, and there is no separate job handle to retrieve its latency later.
+        if matches!(call, Call::TestProvider { .. }) {
+            return run(&self, call).await;
+        }
         let pending = call.pending();
         let (tx, rx) = tokio::sync::oneshot::channel();
         // Detached, so a client that gives up does not cancel the work halfway.
@@ -362,6 +390,18 @@ impl Tools for App {
 
 async fn run(app: &Arc<App>, call: Call) -> Result<String> {
     Ok(match call {
+        Call::ListProviders {} => serde_json::to_string(&app.shared.providers.list())?,
+        Call::AddProvider { profile, credentials } => {
+            app.shared.providers.add(profile,credentials)?;
+            "Saved profile. list_providers shows its ID.".into()
+        }
+        Call::RemoveProvider { id } => { app.shared.providers.remove(&id)?; "Removed profile.".into() }
+        Call::ApplyProvider { id, machine, all } => {
+            if all == machine.is_some() { bail!("Specify one machine or all=true"); }
+            app.apply_provider(&id,machine.as_deref()).await?;
+            "Applied profile.".into()
+        }
+        Call::TestProvider {id,machine,model} => app.machine(&machine)?.test_profile(&id,model.as_deref()).await?,
         Call::ListMachines {} => json!({ "machines": app.views(), "costs": app.costs() }).to_string(),
         Call::CreateMachine { name, size, projects } => {
             let m = app.create_machine(&name, size.as_deref().unwrap_or("default"), projects).await?;
@@ -415,11 +455,15 @@ async fn run(app: &Arc<App>, call: Call) -> Result<String> {
             format!("T3 Connect is on for {}: the user's other devices reach it with their T3 account.", m.record().name)
         }
         Call::MachineDetails { machine } => serde_json::to_string(&app.details(&machine)?)?,
+        Call::SetIdleTimeout {machine, minutes} => {
+            app.machine(&machine)?.set_idle_minutes(minutes)?;
+            format!("Idle delay set to {minutes} minutes.")
+        }
         Call::SetAutoSleep { machine, on } => {
             let m = app.machine(&machine)?;
             m.keep_awake(if on { Some(0) } else { None }).await?;
             match on {
-                true => format!("{} sleeps 3 minutes after its agents finish again.", m.record().name),
+                true => format!("{} uses its configured idle delay again.", m.record().name),
                 false => format!("{} stays up until auto sleep is turned back on.", m.record().name),
             }
         }
@@ -437,11 +481,11 @@ async fn run(app: &Arc<App>, call: Call) -> Result<String> {
             let m = app.machine(&machine)?;
             let record = m.record();
             app.delete_machine(&m, discard).await?;
-            let name = record.name;
+            let name = &record.name;
             if record.client_tokens.is_empty() {
                 format!("Deleted {name}.")
             } else {
-                format!("Deleted {name}. T3 Code still lists it until the user removes it there, under Settings → Environments.")
+                format!("Deleted {name}. {}", App::removal_hint(&record))
             }
         }
     })
@@ -567,7 +611,7 @@ mod tests {
     async fn lists_tools_and_rejects_unknown_methods() {
         let tools = rpc("tools/list", json!({})).await["result"]["tools"].clone();
         let names: Vec<&str> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 21);
         assert!(names.contains(&"sign_in_agent") && names.contains(&"delete_machine"));
         assert_eq!(rpc("ping", json!({})).await["result"], json!({}));
         assert_eq!(rpc("resources/list", json!({})).await["error"]["code"], -32601);
@@ -589,6 +633,24 @@ mod tests {
         ] {
             assert_eq!(rpc("tools/call", bad).await["error"]["code"], -32602);
         }
+    }
+
+    #[tokio::test]
+    async fn provider_tools_describe_secrets_but_never_echo_them() {
+        let tools = tool_list();
+        let names: Vec<_> = tools.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        for name in ["list_providers", "add_provider", "remove_provider", "apply_provider", "test_provider"] {
+            assert!(names.contains(&name));
+        }
+        let mut params = json!({"name":"add_provider","arguments":{"profile":{"name":"proxy","type":"openai-compatible","baseUrl":"https://example.org/v1"},
+            "credentials":{"apiKey":"key-canary","headers":{"X-Org":"header-canary"}}}});
+        let r = rpc("tools/call", params.clone()).await;
+        assert_eq!(r["result"]["isError"], false);
+        assert!(!r.to_string().contains("canary"));
+        params["arguments"]["credentials"]["headers"] = json!("header-canary");
+        let r = rpc("tools/call", params).await;
+        assert_eq!(r["error"]["code"], -32602);
+        assert!(!r.to_string().contains("canary"));
     }
 
     async fn serve_echo() -> String {
