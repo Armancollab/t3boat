@@ -650,6 +650,11 @@ impl App {
 
     /// Opens T3 Code's own "add backend" confirmation for this machine.
     pub fn pair(&self, machine: &MachineRuntime) -> Result<()> {
+        let r = machine.record();
+        if self.machines().iter().any(|m| m.id() != r.id && m.record().environment_id == r.environment_id)
+            || self.shared.t3.duplicate_environment(&r.environment_id, r.local_port) {
+            bail!("T3 Code already knows environment ID {} at another address. In Settings → Environments, check the existing entry before adding http://localhost:{} as a route for {}.", r.environment_id, r.local_port, r.name);
+        }
         let code = machine.auth.new_pairing_code();
         let pairing_url = format!("http://localhost:{}/pair#token={code}", machine.record().local_port);
         open_url(&format!("t3code://pair?pairingUrl={}", urlencoding::encode(&pairing_url)))
