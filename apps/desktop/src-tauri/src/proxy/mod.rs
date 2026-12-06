@@ -135,6 +135,19 @@ async fn oauth_token(State(m): M, Form(form): Form<HashMap<String, String>>) -> 
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
     }
     let token = auth::random_token();
+    if m.record().client_tokens.is_empty() {
+        let before = m.shared.t3.catalog_stamp();
+        let paired = Arc::downgrade(&m);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+            let Some(m) = paired.upgrade() else { return };
+            if m.power() != Power::Missing && before.is_some() && m.shared.t3.catalog_stamp() == before {
+                let r = m.record();
+                m.shared.notify(format!("Check the T3 Code entry for {}", r.name),
+                    format!("T3 Code redeemed the pairing code but its saved environment catalog did not change. In Settings → Environments, check for an existing entry with ID {} and add http://localhost:{} as a route.", r.environment_id, r.local_port));
+            }
+        });
+    }
     m.update_record(|r| r.client_tokens.push(token.clone()));
     let session = m.cache.lock().unwrap().auth_session.clone().unwrap_or_default();
     let scope = session

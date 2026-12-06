@@ -124,6 +124,16 @@ impl T3Desktop {
         Ok(())
     }
 
+    /// Whether pairing changed the desktop catalog. Read only file metadata: newer T3
+    /// encrypts the catalog, including its credentials, with Electron safeStorage.
+    pub fn catalog_stamp(&self) -> Option<(std::time::SystemTime, u64)> {
+        let dir = home().ok()?.join("userdata");
+        ["connection-catalog.json", "saved-environments.json"].into_iter().find_map(|name| {
+            let metadata = std::fs::metadata(dir.join(name)).ok()?;
+            Some((metadata.modified().ok()?, metadata.len()))
+        })
+    }
+
     /// A native host and older desktop registries expose the ID without unlocking any credentials.
     pub fn duplicate_environment(&self, id: &str, port: u16) -> bool {
         let Ok(dir) = home().map(|p| p.join("userdata")) else { return false };
