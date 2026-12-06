@@ -109,7 +109,25 @@ export interface MachineDetails {
 
 export type SetupAction = "installBoat" | "signInBoat" | "installT3" | "recheck";
 
+export type ProviderKind = "anthropic-compatible" | "openai-compatible";
+export interface Profile {
+  name: string;
+  type: ProviderKind;
+  baseUrl: string;
+  models: { slug: string; name?: string }[];
+}
+export type Routes = Partial<Record<ProviderKind, string>>;
+export interface ProviderCatalog {
+  profiles: Record<string, Profile>;
+  global: Routes;
+  machines: Record<string, Routes>;
+}
 export interface Commands {
+  list_providers: [undefined, ProviderCatalog];
+  add_provider: [{ profile: Profile; credentials: { apiKey: string; headers: Record<string, string> } }, void];
+  remove_provider: [{ id: string }, void];
+  apply_provider: [{ id: string; machine: string | null }, void];
+  test_provider: [{ id: string; machine: string; model: string | null }, string];
   get_state: [undefined, UiState];
   create_machine: [{ name: string; size: string; projects?: string[] }, void]; // projects: LocalProject ids to add once up
   local_projects: [undefined, LocalProject[]]; // pinned first, then most recent

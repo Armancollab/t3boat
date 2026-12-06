@@ -159,6 +159,7 @@ let shared: MockBackend | null = null;
 export const mockBackend = (): MockBackend => (shared ??= create());
 
 function create(): MockBackend {
+  const catalog: import("./types").ProviderCatalog = { profiles: {}, machines: {}, global: {} };
   let state = seed();
   const listeners = new Set<(s: UiState) => void>();
 
@@ -196,6 +197,26 @@ function create(): MockBackend {
   const setupOrder: Setup[] = ["installBoat", "signInBoat", "installT3", "ready"];
 
   const handlers: { [C in CommandName]: (a: CommandArgs<C>) => Promise<unknown> } = {
+    list_providers: async () => structuredClone(catalog),
+    async add_provider({ profile }) {
+      if (Object.values(catalog.profiles).some(p => p.name === profile.name)) throw "Profile name already exists";
+      catalog.profiles[crypto.randomUUID()] = structuredClone(profile);
+    },
+    async remove_provider({ id }) {
+      delete catalog.profiles[id];
+      for (const routes of [catalog.global, ...Object.values(catalog.machines)]) {
+        for (const kind of ["anthropic-compatible", "openai-compatible"] as const) if (routes[kind] === id) delete routes[kind];
+      }
+    },
+    async apply_provider({ id, machine }) {
+      const kind = catalog.profiles[id].type;
+      if (machine) (catalog.machines[machine] ??= {})[kind] = id;
+      else {
+        catalog.global[kind] = id;
+        for (const routes of Object.values(catalog.machines)) delete routes[kind];
+      }
+    },
+    test_provider: async () => "Simulated completion (desktop preview)",
     get_state: async () => structuredClone(state),
 
     async create_machine({ name, size, projects }) {

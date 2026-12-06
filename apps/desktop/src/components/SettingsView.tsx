@@ -3,6 +3,7 @@ import type { McpClient, Settings, UiState } from "../types";
 import { AgentName, AgentNames } from "./AgentLogos";
 import { Icon } from "./Icons";
 import { Dots } from "./common";
+import { ProviderSettings } from "./ProviderSettings";
 import { SubHeader } from "./SubHeader";
 
 const CLIENTS: { id: McpClient; name: string }[] = [
@@ -63,6 +64,7 @@ export function SettingsView({ state, onSave, onAddMcp, onQuit, onBack }: Props)
             onChange={(e) => change({ startAtLogin: e.target.checked })}
           />
         </label>
+        <ProviderSettings machines={state.machines} />
         <div className="setting">
           <span className="caption">mcp</span>
           <span className="setting-name">

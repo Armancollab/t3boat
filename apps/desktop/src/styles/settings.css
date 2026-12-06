@@ -139,3 +139,10 @@
 .account-email:hover {
   color: var(--fg);
 }
+
+.provider-settings label, .provider-settings form {
+  display: grid;
+  gap: 4px;
+}
+.provider-settings label { margin-block: 4px; }
+.provider-settings :is(input, select, textarea) { width: 100%; min-width: 0; font: inherit; }
