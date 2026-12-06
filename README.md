@@ -29,7 +29,9 @@ Chat in T3 Code as usual. A message to a sleeping machine wakes it; running work
 
 ## Install
 
-No prebuilt download yet. Build from source with [Rust](https://rustup.rs) and [Bun](https://bun.sh). Windows also needs the [Microsoft C++ Build Tools](https://v2.tauri.app/start/prerequisites/#windows), Linux [Tauri's system packages](https://v2.tauri.app/start/prerequisites/#linux) (Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file`).
+Installers for tagged versions appear under [Releases](../../releases). A tag such as `v0.1.1` builds Windows NSIS, macOS DMG, and Linux deb and AppImage packages.
+
+To build from source, use [Rust](https://rustup.rs) and [Bun](https://bun.sh). Windows also needs the [Microsoft C++ Build Tools](https://v2.tauri.app/start/prerequisites/#windows), Linux [Tauri's system packages](https://v2.tauri.app/start/prerequisites/#linux) (Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file`).
 
 ```sh
 git clone https://github.com/paukraft/t3boat && cd t3boat
