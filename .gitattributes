@@ -1,0 +1,4 @@
+# Scripts embedded into the app and run on Linux sandboxes must keep LF endings,
+# even on Windows checkouts with core.autocrlf.
+*.sh text eol=lf
+*.mjs text eol=lf
