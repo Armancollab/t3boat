@@ -48,6 +48,11 @@ const SNAPSHOT_TIMEOUT_MS = 10 * 60_000;
 
 const profiles = providerFiles(HOME, "/run/user/" + process.getuid());
 const config = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+const idlePath = join(HOME, ".t3boat", "idle-minutes");
+try {
+  const minutes = Number(readFileSync(idlePath, "utf8"));
+  if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440) config.sleepAfterSecs = minutes * 60;
+} catch (e) { if (e.code !== "ENOENT") throw e; }
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
 /**
@@ -690,6 +695,14 @@ const server = createServer(async (req, res) => {
       setKeepAwake(0);
       if (phase === "active") drain();
       sleepRequested = true;
+      return reply(200, status());
+    }
+    if (req.method === "POST" && req.url === "/idle-timeout") {
+      const { minutes } = JSON.parse(await readBody(req));
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return reply(400, { error: "Choose 1 to 1440 minutes" });
+      writeFileSync(idlePath + ".next", String(minutes), { mode: 0o600 });
+      renameSync(idlePath + ".next", idlePath);
+      config.sleepAfterSecs = minutes * 60;
       return reply(200, status());
     }
     if (req.method === "POST" && req.url === "/keep-awake") {

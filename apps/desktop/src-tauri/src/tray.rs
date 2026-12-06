@@ -501,6 +501,11 @@ fn finished(result: anyhow::Result<()>) -> Res<bool> {
 
 /// "Keep awake" for `minutes`; null: until stopped; 0 ends it.
 #[tauri::command]
+fn set_idle_timeout(ui: State<'_, Ui>, id: String, minutes: u32) -> Res {
+    ui.app()?.machine(&id).map_err(err)?.set_idle_minutes(minutes).map_err(err)
+}
+
+#[tauri::command]
 async fn keep_awake(ui: State<'_, Ui>, id: String, minutes: Option<u32>) -> Res {
     ui.app()?.machine(&id).map_err(err)?.keep_awake(minutes).await.map_err(err)
 }
@@ -647,7 +652,7 @@ pub fn run() {
             pair_machine,
             delete_machine,
             resize_machine,
-            keep_awake,
+            keep_awake, set_idle_timeout,
             sign_in_agent,
             turn_on_connect,
             cancel_login,

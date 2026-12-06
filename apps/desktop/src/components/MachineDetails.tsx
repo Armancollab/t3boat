@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useMachineDetails, useLatestThread } from "../api";
+import { call, errorText, useMachineDetails, useLatestThread } from "../api";
 import type { MachineDetails as Details, LocalProject, MachineLogin, MachineView, Size } from "../types";
 import {
   ACTIONS,
@@ -32,6 +32,16 @@ import { DeleteErrorNote, Dots, useArmed, useDetail, useEscape, useSecsLeft } fr
 import { Icon } from "./Icons";
 import { ProjectPicker } from "./ProjectPicker";
 import { SubHeader } from "./SubHeader";
+
+function IdleTimeout({machine, onError}: {machine: MachineView; onError: (message: string) => void}) {
+  const [value, setValue] = useState(String(machine.idleMinutes));
+  useEffect(() => setValue(String(machine.idleMinutes)), [machine.idleMinutes]);
+  return <form className="section" onSubmit={e => {
+    e.preventDefault();
+    call("set_idle_timeout", {id:machine.id, minutes:Number(value)}).catch(e => onError(errorText(e)));
+  }}><label>Idle minutes <input type="number" min={1} max={1440} required value={value} onChange={e => setValue(e.target.value)} /></label>
+    <button className="btn btn-sm btn-outline" disabled={Number(value) === machine.idleMinutes}>Save</button></form>;
+}
 
 interface Props {
   machine: MachineView;
@@ -82,6 +92,7 @@ export function MachineDetails({
       <div className="view-body details-body">
         <Glance m={m} size={sizeOf(sizes, m.size)} d={d} />
         {gone ? null : <Power m={m} busy={busy} onAction={onAction} />}
+        {!gone && <IdleTimeout key={m.id} machine={m} onError={onError} />}
         <Agents m={m} busy={busy} onLogin={onLogin} onCancelLogin={onCancelLogin} />
         <Connect m={m} busy={busy} onLogin={onLogin} onCancelLogin={onCancelLogin} />
         <Projects m={m} pickProject={pickProject} onAddProject={onAddProject} />
@@ -213,7 +224,7 @@ function Power({ m, busy, onAction }: { m: MachineView; busy: boolean; onAction:
         <span className="toggle-text">
           <span className="toggle-name">Auto sleep</span>
           <span className="hint">
-            {on ? "Sleeps 3 min after agents finish; asleep is free" : "Stays up and bills until you turn this back on"}
+            {on ? `Sleeps after ${m.idleMinutes} idle minutes` : "Stays up and bills until you turn this back on"}
           </span>
         </span>
         <input

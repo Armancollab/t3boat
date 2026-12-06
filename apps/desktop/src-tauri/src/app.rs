@@ -68,6 +68,7 @@ pub enum MachineState {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineView {
+    pub idle_minutes: u32,
     pub id: String,
     pub name: String,
     pub size: String,
@@ -721,6 +722,7 @@ impl App {
         let mut views: Vec<MachineView> = self.machines().iter().map(|m| view(m)).collect();
         for c in self.creating.lock().unwrap().iter() {
             views.push(MachineView {
+                idle_minutes: crate::store::default_idle_minutes(),
                 id: String::new(),
                 name: c.name.clone(),
                 size: String::new(),
@@ -960,6 +962,7 @@ fn view(m: &MachineRuntime) -> MachineView {
     };
     let running_watchdog = watchdog.as_ref().filter(|_| m.power() == Power::Running);
     MachineView {
+        idle_minutes: r.idle_minutes,
         id: r.id.clone(),
         name: r.name.clone(),
         size: r.size.clone(),

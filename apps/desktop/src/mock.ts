@@ -11,7 +11,7 @@ const params = new URLSearchParams(location.search);
 
 type Seed = Omit<
   MachineView,
-  "wakeError" | "countdown" | "agents" | "needsSignIn" | "login" | "t3Version" | "projects" | "keepAwakeUntil" | "keepAwakeForever" | "waiting" | "connect"
+  "idleMinutes" | "wakeError" | "countdown" | "agents" | "needsSignIn" | "login" | "t3Version" | "projects" | "keepAwakeUntil" | "keepAwakeForever" | "waiting" | "connect"
 > &
   Partial<Pick<MachineView, "wakeError" | "countdown" | "agents" | "needsSignIn" | "projects" | "connect">>;
 /** T3's default Claude and Codex instances (those t3boat signs in), both signed in or neither. */
@@ -32,6 +32,7 @@ const machine = (m: Seed): MachineView => ({
   keepAwakeUntil: null,
   keepAwakeForever: false,
   waiting: false,
+  idleMinutes: 3,
   connect: false,
   ...m,
 });
@@ -197,6 +198,7 @@ function create(): MockBackend {
   const setupOrder: Setup[] = ["installBoat", "signInBoat", "installT3", "ready"];
 
   const handlers: { [C in CommandName]: (a: CommandArgs<C>) => Promise<unknown> } = {
+    set_idle_timeout: async ({id,minutes}) => patch(id,{idleMinutes:minutes}),
     list_providers: async () => structuredClone(catalog),
     async add_provider({ profile }) {
       if (Object.values(catalog.profiles).some(p => p.name === profile.name)) throw "Profile name already exists";

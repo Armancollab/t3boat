@@ -13,6 +13,7 @@ export type MachineState =
   | "unknown";
 
 export interface MachineView {
+  idleMinutes: number;
   id: string;
   name: string;
   size: string;
@@ -138,6 +139,7 @@ export interface Commands {
   pair_machine: [{ id: string }, void];
   delete_machine: [{ id: string; discard?: boolean }, void];
   resize_machine: [{ id: string; size: string }, void];
+  set_idle_timeout: [{id:string; minutes:number}, void];
   keep_awake: [{ id: string; minutes: number | null }, void]; // null: until stopped; 0: stop
   sign_in_agent: [{ id: string; instanceId: string }, boolean]; // false: cancelled
   turn_on_connect: [{ id: string }, boolean]; // resolves once reachable, after the browser sign-in; false: cancelled

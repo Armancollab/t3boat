@@ -81,6 +81,7 @@ enum Call {
     SignInAgent { machine: String, agent: String },
     TurnOnConnect { machine: String },
     MachineDetails { machine: String },
+    SetIdleTimeout { machine: String, minutes: u32 },
     SetAutoSleep { machine: String, on: bool },
     OpenInT3 { machine: String },
     AddToT3 { machine: String },
@@ -249,7 +250,7 @@ fn tool_list() -> Value {
         ),
         tool(
             "sleep_machine",
-            "Puts a machine to sleep now instead of after 3 idle minutes. Refused while an agent works on it.",
+            "Puts a machine to sleep now before its idle timeout. Refused while an agent works on it.",
             json!({ "machine": machine }),
             &["machine"],
         ),
@@ -303,6 +304,8 @@ fn tool_list() -> Value {
             json!({ "machine": machine }),
             &["machine"],
         ),
+        tool("set_idle_timeout","Set the idle sleep delay on this machine. Applies when awake.",
+            json!({"machine":machine,"minutes":{"type":"integer","minimum":1,"maximum":1440}}), &["machine","minutes"]),
         tool(
             "set_auto_sleep",
             "Auto sleep on (default: the machine sleeps 3 minutes after its agents finish) or off (it \
@@ -447,11 +450,15 @@ async fn run(app: &Arc<App>, call: Call) -> Result<String> {
             format!("T3 Connect is on for {}: the user's other devices reach it with their T3 account.", m.record().name)
         }
         Call::MachineDetails { machine } => serde_json::to_string(&app.details(&machine)?)?,
+        Call::SetIdleTimeout {machine, minutes} => {
+            app.machine(&machine)?.set_idle_minutes(minutes)?;
+            format!("Idle delay set to {minutes} minutes.")
+        }
         Call::SetAutoSleep { machine, on } => {
             let m = app.machine(&machine)?;
             m.keep_awake(if on { Some(0) } else { None }).await?;
             match on {
-                true => format!("{} sleeps 3 minutes after its agents finish again.", m.record().name),
+                true => format!("{} uses its configured idle delay again.", m.record().name),
                 false => format!("{} stays up until auto sleep is turned back on.", m.record().name),
             }
         }
@@ -599,7 +606,7 @@ mod tests {
     async fn lists_tools_and_rejects_unknown_methods() {
         let tools = rpc("tools/list", json!({})).await["result"]["tools"].clone();
         let names: Vec<&str> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 20);
+        assert_eq!(names.len(), 21);
         assert!(names.contains(&"sign_in_agent") && names.contains(&"delete_machine"));
         assert_eq!(rpc("ping", json!({})).await["result"], json!({}));
         assert_eq!(rpc("resources/list", json!({})).await["error"]["code"], -32601);

@@ -787,6 +787,12 @@ impl MachineRuntime {
         self.stay_awake();
     }
 
+    pub fn set_idle_minutes(&self, minutes: u32) -> Result<()> {
+        anyhow::ensure!((1..=1440).contains(&minutes), "Choose 1 to 1440 idle minutes");
+        self.update_record(|r| r.idle_minutes = minutes);
+        Ok(())
+    }
+
     /// A heartbeat to the watchdog, at most one per `HEARTBEAT_EVERY`.
     fn stay_awake(self: &Arc<Self>) {
         if self.power() != Power::Running {
@@ -1207,6 +1213,12 @@ impl MachineRuntime {
                             && self.record().provision_revision != provision::revision();
                         let reconcile = active && !upgrade;
                         self.on_watchdog_status(s.clone()).await;
+                        if reconcile && s.sleep_after_secs != u64::from(self.record().idle_minutes) * 60 {
+                            let minutes = self.record().idle_minutes;
+                            if let Err(e) = self.watchdog_post("/idle-timeout", json!({"minutes":minutes})).await {
+                                tracing::warn!("setting idle timeout: {e}");
+                            }
+                        }
                         if reconcile {
                             if let Err(e) = self.sync_profiles(Some(&s)).await {
                                 tracing::warn!("reconciling provider assignments: {e}");
@@ -1397,6 +1409,7 @@ esac
             environment_id: "env".into(),
             client_tokens: Vec::new(),
             link_tokens: Vec::new(),
+            idle_minutes: crate::store::default_idle_minutes(),
             created_at: 0,
             next_due_at: None,
             connect: false,
