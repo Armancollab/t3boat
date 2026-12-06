@@ -696,13 +696,14 @@ impl App {
         self.shared.changed();
         self.reaper.notify_one();
         let _ = std::fs::remove_dir_all(machine.dir());
-        if let Err(e) = self.shared.t3.unlink(&record.environment_id).await {
+        if !self.machines().iter().any(|m| m.record().environment_id == record.environment_id)
+            && let Err(e) = self.shared.t3.unlink(&record.environment_id).await {
             tracing::warn!("unlinking {id} from T3 Code: {e:#}");
         }
         if !record.client_tokens.is_empty() {
             self.shared.notify(
                 format!("Remove {} from T3 Code", record.name),
-                "T3 Code still lists it. Remove it there under Settings → Environments.",
+                Self::removal_hint(&record),
             );
             let _ = self.shared.t3.activate();
         }
@@ -721,6 +722,10 @@ impl App {
         }
         if !errors.is_empty() { bail!("Assignment saved. Pending on {}", errors.join(", ")); }
         Ok(())
+    }
+
+    pub fn removal_hint(r: &crate::store::Machine) -> String {
+        format!("In T3 Code → Settings → Environments, remove the http://localhost:{} route for {} (environment ID {}). If it is the only route, remove that environment.", r.local_port, r.name, r.environment_id)
     }
 
     pub fn views(&self) -> Vec<MachineView> {

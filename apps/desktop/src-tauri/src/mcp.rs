@@ -476,11 +476,11 @@ async fn run(app: &Arc<App>, call: Call) -> Result<String> {
             let m = app.machine(&machine)?;
             let record = m.record();
             app.delete_machine(&m, discard).await?;
-            let name = record.name;
+            let name = &record.name;
             if record.client_tokens.is_empty() {
                 format!("Deleted {name}.")
             } else {
-                format!("Deleted {name}. T3 Code still lists it until the user removes it there, under Settings → Environments.")
+                format!("Deleted {name}. {}", App::removal_hint(&record))
             }
         }
     })
