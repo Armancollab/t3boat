@@ -19,7 +19,7 @@ The connection test runs on the selected machine, sends a minimal completion wit
 
 ## Corrections to the initial notes
 
-Only Claude and Codex have a forwarded CLI sign-in in t3boat. The existing Claude launcher consults a clean login shell, respects an instance's explicit credential environment and uses an unlinked runtime file. The watchdog selects it conditionally. This revision of t3boat has no Boat credential launcher for Codex. The watchdog's three minutes measure inactivity. CPU, pending work, keep-awake, user activity, and the drain/snapshot protocol also affect when Boat stops the machine.
+Only Claude and Codex have a forwarded CLI sign-in in t3boat. The existing Claude launcher consults a clean login shell, respects an instance's explicit credential environment and uses an unlinked runtime file. The watchdog selects it conditionally. This revision of t3boat has no Boat credential launcher for Codex. T3 itself also offers a managed token-sharing mode. An applied Codex profile selects the existing-CLI setup mode and an isolated home directory, restoring the earlier mode on removal. The watchdog's three minutes measure inactivity. CPU, pending work, keep-awake, user activity, and the drain/snapshot protocol also affect when Boat stops the machine.
 
 ## Source references
 

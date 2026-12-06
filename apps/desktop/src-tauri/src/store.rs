@@ -36,6 +36,9 @@ pub struct Machine {
     pub link_tokens: Vec<LinkToken>,
     #[serde(default = "default_idle_minutes")]
     pub idle_minutes: u32,
+    /// Last routes the watchdog acknowledged. None on machines never managed by profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_routes: Option<std::collections::BTreeMap<String, String>>,
     pub created_at: i64,
     /// When T3 on the machine next starts work on its own (an automation, a held webhook run, an
     /// agent resuming after a usage limit), as its watchdog last said: ms since epoch.

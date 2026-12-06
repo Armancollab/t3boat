@@ -23,7 +23,7 @@ test("apply, update, cold boot and removal preserve local settings and isolate s
     const config = JSON.parse(readFileSync(settings)).providerInstances;
     assert.deepEqual(config.codex.config.customModels,["local",{slug:"remote",name:"Remote"}]);
     assert.equal(config.claudeAgent.environment[0].value,profile.baseUrl);
-    const toml = readFileSync(join(home,".t3boat/codex-home/config.toml"),"utf8");
+    const toml = readFileSync(join(home,".t3boat/providers/a/codex-home/config.toml"),"utf8");
     assert.match(toml,/wire_api = "responses"/);
     assert.match(toml,/"X-Org" = "T3BOAT_HEADER_0"/);
     for (const name of readdirSync(home,{recursive:true})) {
@@ -31,7 +31,7 @@ test("apply, update, cold boot and removal preserve local settings and isolate s
       if (statSync(f).isFile()) assert.doesNotMatch(readFileSync(f,"utf8"),/test-(key|header)-canary/);
     }
     for (const driver of Object.keys(entries)) {
-      const f=join(ram,"t3boat-providers",driver);
+      const f=join(ram,"t3boat-providers",entries[driver].id);
       assert.equal(statSync(f).mode & 0o777,0o600);
       assert.match(readFileSync(f,"utf8"),/test-key-canary/);
       rmSync(f);

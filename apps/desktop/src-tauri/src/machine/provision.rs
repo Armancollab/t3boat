@@ -182,6 +182,7 @@ pub async fn create(
         client_tokens: Vec::new(),
         link_tokens: Vec::new(),
         idle_minutes: crate::store::default_idle_minutes(),
+            provider_routes: None,
             created_at: chrono::Utc::now().timestamp(),
         next_due_at: None,
         connect: false,

@@ -926,9 +926,10 @@ fn view(m: &MachineRuntime) -> MachineView {
     let r = m.record();
     let mut agents = m.cache.lock().unwrap().agents();
     let watchdog = m.watchdog_status();
-    if let Some(w) = &watchdog {
+    let confirmed = watchdog.as_ref().map(|w| &w.provider_routes).or(r.provider_routes.as_ref());
+    if let Some(routes) = confirmed {
         for a in &mut agents {
-            if w.provider_routes.get(&a.instance_id).is_some_and(|id| !id.is_empty()) && a.status == "unknown" {
+            if routes.get(&a.instance_id).is_some_and(|id| !id.is_empty()) && a.status == "unknown" {
                 a.status = "authenticated".into();
             }
         }

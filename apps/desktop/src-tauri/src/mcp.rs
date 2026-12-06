@@ -364,6 +364,11 @@ impl Call {
 
 impl Tools for App {
     async fn call(self: Arc<Self>, call: Call) -> Result<String> {
+        // The measured result belongs to this request. A sleeping machine can take longer
+        // than WAIT, and there is no separate job handle to retrieve its latency later.
+        if matches!(call, Call::TestProvider { .. }) {
+            return run(&self, call).await;
+        }
         let pending = call.pending();
         let (tx, rx) = tokio::sync::oneshot::channel();
         // Detached, so a client that gives up does not cancel the work halfway.

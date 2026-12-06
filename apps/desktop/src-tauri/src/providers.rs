@@ -60,7 +60,9 @@ impl Profile {
     fn validate(&self, c: &Credentials) -> Result<()> {
         let u = url::Url::parse(&self.base_url).map_err(|_| anyhow!("Invalid provider URL"))?;
         ensure!(
-            u.scheme() == "https"
+            self.base_url.len() <= 4096
+                && !self.base_url.contains(char::is_control)
+                && u.scheme() == "https"
                 && u.has_host()
                 && u.username().is_empty()
                 && u.password().is_none()
@@ -108,9 +110,10 @@ impl Profile {
                 }),
             "Invalid or reserved extra header"
         );
-        // Stay within platform credential limits (including Windows Credential Manager).
+        // Windows Generic Credentials have a platform-specific blob size limit.
+        #[cfg(windows)]
         ensure!(
-            serde_json::to_vec(c)?.len() <= 2400,
+            serde_json::to_vec(c)?.len() <= 2560,
             "Credential exceeds the keychain item size"
         );
         Ok(())
@@ -177,8 +180,8 @@ impl Providers {
         profile.validate(&credentials)?;
         let id = crate::proxy::auth::random_token();
         let key = entry(&id)?;
-        let value = serde_json::to_string(&credentials)?;
-        key.set_password(&value)
+        let value = serde_json::to_vec(&credentials)?;
+        key.set_secret(&value)
             .map_err(|_| anyhow!("Could not save credentials in the OS keychain"))?;
         let result = self.change(|c| {
             ensure!(
@@ -196,9 +199,9 @@ impl Providers {
 
     pub fn credentials(id: &str) -> Result<Credentials> {
         let s = entry(id)?
-            .get_password()
+            .get_secret()
             .map_err(|_| anyhow!("Unlock the OS keychain to read this profile"))?;
-        serde_json::from_str(&s).map_err(|_| anyhow!("Unreadable provider credential"))
+        serde_json::from_slice(&s).map_err(|_| anyhow!("Unreadable provider credential"))
     }
 
     pub fn assign(&self, id: &str, machine: Option<&str>) -> Result<()> {
@@ -247,6 +250,38 @@ impl Providers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires an unlocked OS credential store"]
+    fn native_keychain_round_trip() {
+        let dir = std::env::temp_dir().join(crate::proxy::auth::random_token());
+        let store = Providers::load(&dir).unwrap();
+        let profile = Profile {
+            name: "fixture".into(),
+            kind: Kind::OpenaiCompatible,
+            base_url: "https://example.invalid/v1".into(),
+            models: vec![],
+        };
+        let secret = Credentials {
+            api_key: "fixture-key-canary".into(),
+            headers: BTreeMap::from([("X-Test".into(), "fixture-header-canary".into())]),
+        };
+        store.add(profile, secret).unwrap();
+        let catalog = Providers::load(&dir).unwrap().list();
+        let id = catalog.profiles.keys().next().unwrap();
+        let credentials = Providers::credentials(id).unwrap();
+        assert_eq!(credentials.api_key, "fixture-key-canary");
+        assert_eq!(credentials.headers["X-Test"], "fixture-header-canary");
+        assert!(
+            !std::fs::read_to_string(dir.join("providers.json"))
+                .unwrap()
+                .contains("canary")
+        );
+        assert!(!serde_json::to_string(&catalog).unwrap().contains("canary"));
+        store.remove(id).unwrap();
+        assert!(Providers::credentials(id).is_err());
+        assert!(Providers::load(&dir).unwrap().list().profiles.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn assignments_survive_reload_and_global_replaces_overrides() {
         let dir = std::env::temp_dir().join(crate::proxy::auth::random_token());

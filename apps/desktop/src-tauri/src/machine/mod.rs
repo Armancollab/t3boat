@@ -186,6 +186,7 @@ pub struct MachineRuntime {
     pub cache: Mutex<Cache>,
     pub auth: Auth,
     provider_sync: tokio::sync::Mutex<()>,
+    upgrading: tokio::sync::Mutex<()>,
     power: watch::Sender<Power>,
     stopped_at: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
     /// When Boat stops a trial machine on its own (`Sandbox::trial_deadline`).
@@ -228,6 +229,7 @@ impl MachineRuntime {
             cache: Mutex::new(cache),
             auth: Auth::default(),
             provider_sync: Default::default(),
+            upgrading: Default::default(),
             power: watch::channel(Power::Unknown).0,
             stopped_at: Mutex::new(None),
             lifetime_ends: Mutex::new(None),
@@ -671,6 +673,7 @@ impl MachineRuntime {
     /// No T3 version: this app's scripts only, T3 neither installed nor restarted, so nobody using
     /// it loses anything; a new T3 version waits for the next wake.
     async fn upgrade(&self, t3_version: Option<String>) -> Result<()> {
+        let _guard = self.upgrading.lock().await;
         let revision = provision::revision();
         let record = self.record();
         let new_server = t3_version.as_ref().is_some_and(|v| *v != record.t3_version);
@@ -726,6 +729,7 @@ impl MachineRuntime {
         if commands.is_empty() {
             return true;
         }
+        if self.prepare_profiles().await.is_err() { return false; }
         let requests = commands
             .iter()
             .map(|c| ("orchestration.dispatchCommand".to_owned(), c.clone()))
@@ -1410,6 +1414,7 @@ esac
             client_tokens: Vec::new(),
             link_tokens: Vec::new(),
             idle_minutes: crate::store::default_idle_minutes(),
+            provider_routes: None,
             created_at: 0,
             next_due_at: None,
             connect: false,

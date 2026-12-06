@@ -631,12 +631,13 @@ function status() {
   };
 }
 
-function readBody(req) {
+function readBody(req, max = 64_000) {
+  req.setEncoding("utf8");
   return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (c) => {
       body += c;
-      if (body.length > 64_000) req.destroy();
+      if (body.length > max) req.destroy();
     });
     req.on("end", () => resolve(body));
     req.on("error", reject);
@@ -652,7 +653,7 @@ const server = createServer(async (req, res) => {
   try {
     if (req.method === "POST" && ["/providers", "/providers/test"].includes(req.url)) {
       try {
-        const data = JSON.parse(await readBody(req));
+        const data = JSON.parse(await readBody(req, 512_000));
         if (phase === "stopping") return reply(409, { error: "stopping" });
         touch("provider configuration");
         if (req.url === "/providers/test") return reply(200, await testConnection(data));

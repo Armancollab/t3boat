@@ -1,6 +1,6 @@
 // Executed on the sandbox by its authenticated watchdog.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 const drivers = ["claudeAgent", "codex"];
@@ -16,50 +16,85 @@ function atomic(path, data, mode = 0o600) {
 export function providerFiles(home, runtime) {
   const dir = join(home, ".t3boat");
   const settingsPath = join(home, ".t3", "userdata", "settings.json");
-  const journal = join(dir, "provider-routes.json");
+  const root = join(dir, "providers");
   const volatile = join(runtime, "t3boat-providers");
-  const codexHome = join(dir, "codex-home");
-  const wrapper = (driver) => join(dir, "provider-" + driver);
+  const safeId = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id);
+  const quote = word => "'" + word.replaceAll("'", "'\\''") + "'";
+  const slug = model => typeof model === "string" ? model : model.slug;
+  function installed(instance, driver) {
+    const path = instance?.config?.binaryPath ?? "";
+    const id = basename(dirname(path));
+    return safeId(id) && path === join(root, id, driver) ? id : null;
+  }
   function status() {
-    return Object.fromEntries(Object.entries(read(journal, {})).map(([driver, r]) =>
-      [driver, existsSync(join(volatile, driver)) ? r.id : ""]));
+    const instances = read(settingsPath, {}).providerInstances;
+    const result = {};
+    for (const driver of drivers) {
+      const id = installed(instances?.[driver], driver);
+      if (id) result[driver] = existsSync(join(volatile, id)) ? id : "";
+    }
+    return result;
   }
   function apply(entries) {
     if (statfsSync(runtime).type !== 0x01021994) throw Error("Provider runtime must be tmpfs");
     mkdirSync(volatile, { recursive: true, mode: 0o700 });
-    const previous = read(journal, {});
+    if (statfsSync(volatile).type !== 0x01021994) throw Error("Credential directory must be tmpfs");
+
     const settings = read(settingsPath, {});
     const instances = settings.providerInstances ??= {};
-    const next = {};
-    for (const driver of drivers) {
-      const item = entries[driver];
-      const old = previous[driver];
-      if (!item && !old) continue;
-      const instance = instances[driver] ??= { driver };
-      const config = instance.config ??= {};
-      const file = join(volatile, driver);
-      const executable = driver === "codex" ? "codex" : "claude";
-      const path = config.binaryPath;
-      if (item && path && ![wrapper(driver), executable, ...(driver === "claudeAgent" ? [join(dir, "claude")] : [])].includes(path))
-        throw Error("Instance has a custom binary path");
-      // Only undo values we installed. Users can add other models or settings meanwhile.
-      const models = (config.customModels ?? []).filter(m => !old?.models.some(a => JSON.stringify(a) === JSON.stringify(m)));
-      const env = (instance.environment ?? []).filter(v => !(old?.endpoint && v.name === "ANTHROPIC_BASE_URL" && v.value === old.endpoint));
-      if (item) {
-        const { profile, credentials, id } = item;
+    const active = new Set();
+    const cleanup = () => {
+      for (const file of readdirSync(volatile)) if (!active.has(file)) rmSync(join(volatile, file), { force: true });
+    };
+    // Each route owns a launcher, config, and volatile credential under its own ID. Stage
+    // everything first. A single rename of settings switches both drivers to the new routes.
+    try {
+      for (const driver of drivers) {
+        const item = entries[driver];
+        const oldId = installed(instances[driver], driver);
+        if (!item && !oldId) continue;
+        const instance = instances[driver] ??= { driver };
+        const config = instance.config ??= {};
+        const old = oldId ? read(join(root, oldId, "managed.json"), null) : null;
+        if (oldId && !old) throw Error("Missing original instance settings");
         const claude = driver === "claudeAgent";
-        if (claude && env.some(v => v.name === "ANTHROPIC_BASE_URL")) throw Error("Instance already specifies an endpoint");
-        const custom = profile.models.filter(m => !models.some(v => (v.slug ?? v) === m.slug))
+        const executable = claude ? "claude" : "codex";
+        if (old) {
+          for (const [field, value] of Object.entries(old.original)) {
+            if (value === null) delete config[field];
+            else config[field] = value;
+          }
+          config.customModels = (config.customModels ?? []).filter(m => !old.models.includes(slug(m)));
+          if (claude) instance.environment = (instance.environment ?? []).filter(v =>
+            !(v.name === "ANTHROPIC_BASE_URL" && v.value === old.endpoint));
+        }
+        if (!item) continue;
+        const { profile, credentials, id } = item;
+        if (!safeId(id)) throw Error("Invalid profile identifier");
+        if (config.binaryPath && ![executable, ...(claude ? [join(dir,"claude")] : [])].includes(config.binaryPath))
+          throw Error("Instance already has a custom binary path");
+        const original = Object.fromEntries((claude ? ["binaryPath"] : ["binaryPath","homePath","shadowHomePath","setupMode"])
+          .map(field => [field,config[field] ?? null]));
+        const models = config.customModels ?? [];
+        const custom = profile.models.filter(m => !models.some(v => slug(v) === m.slug))
           .map(m => m.name ? { slug: m.slug, name: m.name } : m.slug);
+        const route = join(root, id);
+        mkdirSync(route, { recursive: true, mode: 0o700 });
         const vars = {};
         const headers = Object.entries(credentials.headers);
         if (claude) {
+          const env = instance.environment ?? [];
+          if (env.some(v => v.name === "ANTHROPIC_BASE_URL")) throw Error("Instance already specifies an endpoint");
           vars.ANTHROPIC_BASE_URL = profile.baseUrl;
           vars.ANTHROPIC_AUTH_TOKEN = credentials.apiKey;
           vars.ANTHROPIC_CUSTOM_HEADERS = headers.map(([k,v]) => k + ": " + v).join("\n");
-          env.push({ name: "ANTHROPIC_BASE_URL", value: profile.baseUrl, sensitive: false });
+          if (profile.models[0]) vars.ANTHROPIC_MODEL = profile.models[0].slug;
+          instance.environment = [...env, { name: "ANTHROPIC_BASE_URL", value: profile.baseUrl, sensitive: false }];
         } else {
-          vars.CODEX_HOME = codexHome;
+          config.setupMode = "existing";
+          config.homePath = join(route, "codex-home");
+          config.shadowHomePath = "";
+          vars.CODEX_HOME = config.homePath;
           vars.T3BOAT_PROVIDER_KEY = credentials.apiKey;
           const toml = ['model_provider = "t3boat"', ...(profile.models[0] ? ["model = " + JSON.stringify(profile.models[0].slug)] : []),
             "[model_providers.t3boat]", 'name = "t3boat"', "base_url = " + JSON.stringify(profile.baseUrl),
@@ -70,32 +105,28 @@ export function providerFiles(home, runtime) {
             vars[variable] = v;
             toml.push(JSON.stringify(k) + " = " + JSON.stringify(variable));
           });
-          mkdirSync(codexHome, { recursive: true, mode: 0o700 });
-          atomic(join(codexHome, "config.toml"), toml.join("\n") + "\n");
+          mkdirSync(config.homePath, { recursive: true, mode: 0o700 });
+          atomic(join(config.homePath, "config.toml"), toml.join("\n") + "\n");
         }
-        // A launcher with no volatile file must fail closed after a cold boot.
+
+        const file = join(volatile, id);
         atomic(file, Object.entries(vars).map(([k,v]) => k + "=" + v + "\0").join(""));
-        const launcher = ["#!/usr/bin/env bash", "set -eu", "ulimit -c 0",
+        const launcher = ["#!/usr/bin/env bash", "set +x", "set -eu", "ulimit -c 0",
           ...(claude ? ["unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN"] : []),
-          'while IFS= read -r -d "" pair; do export "$pair"; done < "/run/user/$(id -u)/t3boat-providers/' + driver + '"',
+          'while IFS= read -r -d "" pair; do export "$pair"; done < ' + quote(file),
           'exec ' + executable + ' "$@"', ""];
-        atomic(wrapper(driver), launcher.join("\n"), 0o700);
-        config.binaryPath = wrapper(driver);
+        config.binaryPath = join(route, driver);
+        atomic(config.binaryPath, launcher.join("\n"), 0o700);
         config.customModels = [...models, ...custom];
-        next[driver] = { id, models: custom, endpoint: claude ? profile.baseUrl : null,
-          priorBinary: old ? old.priorBinary : (path ?? null) };
-      } else {
-        rmSync(file, { force: true });
-        if (config.binaryPath === wrapper(driver)) {
-          if (old.priorBinary) config.binaryPath = old.priorBinary;
-          else delete config.binaryPath;
-        }
-        config.customModels = models;
+        atomic(join(route, "managed.json"), JSON.stringify({ original, models:custom.map(slug), endpoint:profile.baseUrl }));
+        active.add(id);
       }
-      instance.environment = env;
-    }
-    atomic(settingsPath, JSON.stringify(settings, null, 2));
-    atomic(journal, JSON.stringify(next));
+      atomic(settingsPath, JSON.stringify(settings, null, 2));
+    } catch (error) {
+      active.clear();
+      for (const id of Object.values(status())) if (id) active.add(id);
+      throw error;
+    } finally { cleanup(); }
   }
   return { status, apply };
 }

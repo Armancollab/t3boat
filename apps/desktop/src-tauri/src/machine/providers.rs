@@ -15,10 +15,11 @@ impl MachineRuntime {
             .iter()
             .map(|(kind, id)| (kind.instance().to_owned(), id.clone()))
             .collect();
-        if let Some(s) = observed {
-            if s.provider_routes == desired {
-                return Ok(());
+        if observed.is_some_and(|s| s.provider_routes == desired) {
+            if !desired.is_empty() && self.record().provider_routes.as_ref() != Some(&desired) {
+                self.update_record(|r| r.provider_routes = Some(desired));
             }
+            return Ok(());
         }
         let mut body = serde_json::Map::new();
         for (kind, id) in routes {
@@ -41,6 +42,9 @@ impl MachineRuntime {
             status.provider_routes == desired,
             "Watchdog did not confirm the profile assignment"
         );
+        if self.record().provider_routes.as_ref() != Some(&desired) {
+            self.update_record(|r| r.provider_routes = Some(desired));
+        }
         *self.watchdog.lock().unwrap() = Some(status);
         self.shared.changed();
         if let Ok(v) = upstream::call(
@@ -59,7 +63,7 @@ impl MachineRuntime {
 
     pub async fn apply_profiles(&self) -> Result<()> {
         self.ensure_awake("provider configuration").await?;
-        self.sync_profiles(None).await
+        self.prepare_profiles().await
     }
 
     pub async fn test_profile(&self, id: &str, model: Option<&str>) -> Result<String> {
@@ -70,6 +74,7 @@ impl MachineRuntime {
             .ok_or_else(|| anyhow!("Unknown provider"))?;
         let credentials = Providers::credentials(id)?;
         self.ensure_awake("a provider connection test").await?;
+        self.provider_status().await?;
         let body = json!({ "profile":profile, "credentials":credentials, "model":model });
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -132,9 +137,27 @@ impl MachineRuntime {
         Ok(response)
     }
 
+    async fn provider_status(&self) -> Result<WatchdogStatus> {
+        let status = self.watchdog_get("/status").await?;
+        if self.record().provision_revision == super::provision::revision() {
+            return Ok(status);
+        }
+        ensure!(
+            status.phase == super::WatchdogPhase::Active
+                && !status.saving
+                && !status.agents_unknown,
+            "Provider support will install when the watchdog can safely update"
+        );
+        self.upgrade(None).await?;
+        self.watchdog_get("/status").await
+    }
+
     pub(crate) async fn prepare_profiles(&self) -> Result<()> {
-        if !self.shared.providers.list().routes(&self.id()).is_empty() {
-            self.sync_profiles(None).await?;
+        if self.record().provider_routes.is_some()
+            || !self.shared.providers.list().routes(&self.id()).is_empty()
+        {
+            let status = self.provider_status().await?;
+            self.sync_profiles(Some(&status)).await?;
         }
         Ok(())
     }
